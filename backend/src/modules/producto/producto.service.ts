@@ -25,10 +25,65 @@ export class ProductoService {
     private readonly productoGateway: ProductoGateway,
   ) {}
 
+  private normalizarPrecio(precio: unknown): number | null {
+    if (
+      precio === null ||
+      precio === undefined ||
+      String(precio).trim() === '' ||
+      String(precio).trim().toLowerCase() === 'null'
+    ) {
+      return null;
+    }
+
+    const valorNumerico = Number(precio);
+    if (Number.isNaN(valorNumerico)) {
+      throw new BadRequestException('El precio debe ser un valor numérico válido');
+    }
+
+    return valorNumerico;
+  }
+
+  private normalizarBooleano(valor: unknown, valorPorDefecto: boolean): boolean {
+    if (valor === undefined || valor === null || String(valor).trim() === '') {
+      return valorPorDefecto;
+    }
+    if (typeof valor === 'boolean') {
+      return valor;
+    }
+    const texto = String(valor).trim().toLowerCase();
+    return texto === 'true' || texto === '1';
+  }
+
+  private parsearArregloJson<T>(valor: unknown): T[] | undefined {
+    if (valor === undefined) {
+      return undefined;
+    }
+    if (Array.isArray(valor)) {
+      return valor as T[];
+    }
+    if (typeof valor === 'string') {
+      const limpio = valor.trim();
+      if (limpio === '') {
+        return [];
+      }
+      try {
+        const parseado = JSON.parse(limpio);
+        return Array.isArray(parseado) ? (parseado as T[]) : [];
+      } catch {
+        return [];
+      }
+    }
+    return undefined;
+  }
+
   private async validarCategoriaActiva(
     categoria_id: string,
     restaurante_id: string,
   ): Promise<void> {
+    if (!categoria_id) {
+      throw new BadRequestException('Debe seleccionar una categoría válida');
+    }
+
     const categoria = await this.productoRepository.manager
       .getRepository(Categoria)
       .findOne({
@@ -47,10 +102,14 @@ export class ProductoService {
   }
 
   private validarExclusividadPorciones(
-    precio: number | null | undefined,
+    precio: number | null,
     tienePorciones: boolean,
   ): void {
-    const tienePrecioBase = precio !== null && precio !== undefined && Number(precio) >= 0;
+    if (precio !== null && precio < 0) {
+      throw new BadRequestException('El precio base no puede ser negativo');
+    }
+
+    const tienePrecioBase = precio !== null && precio >= 0;
 
     if (tienePorciones && tienePrecioBase) {
       throw new BadRequestException(
@@ -69,10 +128,17 @@ export class ProductoService {
     restaurante_id: string,
     dto: CreateProductoDto,
   ): Promise<Producto> {
+    const rawDto = dto as any;
+    const nombreLimpio = String(rawDto.nombre ?? '').trim();
+
+    if (!nombreLimpio) {
+      throw new BadRequestException('El nombre del producto es obligatorio');
+    }
+
     const existe = await this.productoRepository.findOne({
       where: {
         restaurante_id,
-        nombre: dto.nombre,
+        nombre: nombreLimpio,
         estado: Not(EstadoProducto.RETIRADO),
       },
     });
@@ -81,63 +147,76 @@ export class ProductoService {
       throw new BadRequestException('Ya existe un producto con este nombre');
     }
 
-    const rawDto = dto as any;
+    const arrPorciones =
+      this.parsearArregloJson<any>(rawDto.porciones ?? rawDto.gramajes) ?? [];
+    const porcionesValidas = arrPorciones.filter(
+      (p: any) => Number(p?.gramos) > 0,
+    );
 
-    let arrPorciones = rawDto.porciones || rawDto.gramajes || [];
-    if (typeof arrPorciones === 'string') {
-      try { arrPorciones = JSON.parse(arrPorciones); } catch { arrPorciones = []; }
-    }
-    const porcionesValidas = Array.isArray(arrPorciones)
-      ? arrPorciones.filter((p: any) => Number(p.gramos) > 0)
-      : [];
+    const arrAdiciones =
+      this.parsearArregloJson<any>(
+        rawDto.adiciones ?? rawDto.toppings ?? rawDto.extras,
+      ) ?? [];
 
-    let arrAdiciones = rawDto.adiciones || rawDto.toppings || rawDto.extras || [];
-    if (typeof arrAdiciones === 'string') {
-      try { arrAdiciones = JSON.parse(arrAdiciones); } catch { arrAdiciones = []; }
-    }
+    const precioNormalizado = this.normalizarPrecio(rawDto.precio);
 
-    const { porciones, adiciones, toppings, gramajes, extras, ...restoDto } = rawDto;
+    await this.validarCategoriaActiva(rawDto.categoria_id, restaurante_id);
+    this.validarExclusividadPorciones(
+      precioNormalizado,
+      porcionesValidas.length > 0,
+    );
 
-    await this.validarCategoriaActiva(restoDto.categoria_id, restaurante_id);
-    this.validarExclusividadPorciones(restoDto.precio, porcionesValidas.length > 0);
+    const productoId = await this.productoRepository.manager.transaction(
+      async (manager) => {
+        const repoProducto = manager.getRepository(Producto);
+        const repoPorcion = manager.getRepository(ProductoPorcion);
+        const repoAdicion = manager.getRepository(ProductoAdicion);
 
-    const producto = this.productoRepository.create({
-      ...restoDto,
-      precio: porcionesValidas.length > 0 ? null : Number(restoDto.precio),
-      restaurante_id,
-      disponible: true,
-      estado: EstadoProducto.ACTIVO,
-    });
-
-    const productoGuardado: any = await this.productoRepository.save(producto);
-    const productoId = productoGuardado.id;
-
-    if (porcionesValidas.length > 0) {
-      for (const pDto of porcionesValidas) {
-        const nuevaPorcion = this.porcionRepository.create({
-          producto: { id: productoId },
-          producto_id: productoId,
-          productoId: productoId,
-          gramos: Number(pDto.gramos),
-          precio: Number(pDto.precio) || 0,
+        const producto = repoProducto.create({
+          restaurante_id,
+          categoria_id: rawDto.categoria_id,
+          nombre: nombreLimpio,
+          descripcion:
+            rawDto.descripcion !== undefined && rawDto.descripcion !== null
+              ? String(rawDto.descripcion).trim()
+              : null,
+          imagen_url: rawDto.imagen_url ? String(rawDto.imagen_url).trim() : '',
+          precio: porcionesValidas.length > 0 ? null : precioNormalizado,
+          disponible: this.normalizarBooleano(rawDto.disponible, true),
+          estado: EstadoProducto.ACTIVO,
         } as any);
-        await this.porcionRepository.save(nuevaPorcion);
-      }
-    }
 
-    if (Array.isArray(arrAdiciones) && arrAdiciones.length > 0) {
-      for (const aDto of arrAdiciones) {
-        if (!aDto.nombre) continue;
-        const nuevaAdicion = this.adicionRepository.create({
-          producto: { id: productoId },
-          producto_id: productoId,
-          productoId: productoId,
-          nombre: String(aDto.nombre).trim(),
-          precio: Number(aDto.precio) || 0,
-        } as any);
-        await this.adicionRepository.save(nuevaAdicion);
-      }
-    }
+        const productoGuardado: any = await repoProducto.save(producto);
+        const nuevoId: string = productoGuardado.id;
+
+        if (porcionesValidas.length > 0) {
+          for (const pDto of porcionesValidas) {
+            const nuevaPorcion = repoPorcion.create({
+              producto: { id: nuevoId },
+              producto_id: nuevoId,
+              gramos: Number(pDto.gramos),
+              precio: Number(pDto.precio) || 0,
+            } as any);
+            await repoPorcion.save(nuevaPorcion);
+          }
+        }
+
+        if (arrAdiciones.length > 0) {
+          for (const aDto of arrAdiciones) {
+            if (!aDto?.nombre || !String(aDto.nombre).trim()) continue;
+            const nuevaAdicion = repoAdicion.create({
+              producto: { id: nuevoId },
+              producto_id: nuevoId,
+              nombre: String(aDto.nombre).trim(),
+              precio: Number(aDto.precio) || 0,
+            } as any);
+            await repoAdicion.save(nuevaAdicion);
+          }
+        }
+
+        return nuevoId;
+      },
+    );
 
     this.productoGateway.notificarCambioMenu();
     return await this.obtenerPorId(productoId, restaurante_id);
@@ -215,100 +294,176 @@ export class ProductoService {
     const productoActual = await this.obtenerPorId(id, restaurante_id);
     const rawDto = dto as any;
 
-    let arrPorciones = rawDto.porciones || rawDto.gramajes;
-    if (typeof arrPorciones === 'string') {
-      try { arrPorciones = JSON.parse(arrPorciones); } catch { arrPorciones = undefined; }
+    const arrPorciones = this.parsearArregloJson<any>(
+      rawDto.porciones ?? rawDto.gramajes,
+    );
+    const arrAdiciones = this.parsearArregloJson<any>(
+      rawDto.adiciones ?? rawDto.toppings ?? rawDto.extras,
+    );
+
+    const datosActualizar: Record<string, any> = {};
+
+    if (rawDto.nombre !== undefined) {
+      const nombreLimpio = String(rawDto.nombre).trim();
+      if (!nombreLimpio) {
+        throw new BadRequestException('El nombre del producto no puede estar vacío');
+      }
+      if (nombreLimpio !== productoActual.nombre) {
+        const duplicado = await this.productoRepository.findOne({
+          where: {
+            id: Not(id),
+            restaurante_id,
+            nombre: nombreLimpio,
+            estado: Not(EstadoProducto.RETIRADO),
+          },
+        });
+        if (duplicado) {
+          throw new BadRequestException('Ya existe otro producto con este nombre');
+        }
+      }
+      datosActualizar.nombre = nombreLimpio;
     }
 
-    let arrAdiciones = rawDto.adiciones || rawDto.toppings || rawDto.extras;
-    if (typeof arrAdiciones === 'string') {
-      try { arrAdiciones = JSON.parse(arrAdiciones); } catch { arrAdiciones = undefined; }
+    if (rawDto.descripcion !== undefined) {
+      datosActualizar.descripcion =
+        rawDto.descripcion !== null ? String(rawDto.descripcion).trim() : null;
     }
 
-    const { porciones, adiciones, toppings, gramajes, extras, ...restoDto } = rawDto;
+    if (rawDto.categoria_id !== undefined) {
+      datosActualizar.categoria_id = rawDto.categoria_id;
+    }
 
-    const estadoFinal: EstadoProducto = restoDto.estado ?? productoActual.estado;
-    const categoriaFinal: string = restoDto.categoria_id ?? productoActual.categoria_id;
+    if (rawDto.imagen_url !== undefined) {
+      datosActualizar.imagen_url = rawDto.imagen_url
+        ? String(rawDto.imagen_url).trim()
+        : '';
+    }
+
+    if (rawDto.estado !== undefined) {
+      datosActualizar.estado = rawDto.estado;
+    }
+
+    if (rawDto.disponible !== undefined) {
+      datosActualizar.disponible = this.normalizarBooleano(
+        rawDto.disponible,
+        productoActual.disponible,
+      );
+    }
+
+    const estadoFinal: EstadoProducto =
+      datosActualizar.estado ?? productoActual.estado;
+    const categoriaFinal: string =
+      datosActualizar.categoria_id ?? productoActual.categoria_id;
 
     if (estadoFinal === EstadoProducto.ACTIVO) {
       await this.validarCategoriaActiva(categoriaFinal, restaurante_id);
     } else {
-      restoDto.disponible = false;
+      datosActualizar.disponible = false;
     }
 
-    if (arrPorciones && Array.isArray(arrPorciones)) {
-      const porcionesValidas = arrPorciones.filter((p: any) => Number(p.gramos) > 0);
-      const precioFinal = restoDto.precio !== undefined ? restoDto.precio : productoActual.precio;
-      this.validarExclusividadPorciones(precioFinal, porcionesValidas.length > 0);
+    const precioNormalizado =
+      rawDto.precio !== undefined
+        ? this.normalizarPrecio(rawDto.precio)
+        : productoActual.precio !== null && productoActual.precio !== undefined
+          ? Number(productoActual.precio)
+          : null;
 
-      const porcionesActuales = await this.porcionRepository.find({
-        where: { producto: { id } } as any,
-      });
-      const idsEnDto = porcionesValidas.filter((p: any) => p.id).map((p: any) => p.id);
-
-      for (const pDto of porcionesValidas) {
-        if (pDto.id) {
-          await this.porcionRepository.update(pDto.id, {
-            gramos: Number(pDto.gramos),
-            precio: Number(pDto.precio) || 0,
-          });
-        } else {
-          const nuevaPorcion = this.porcionRepository.create({
-            producto: { id },
-            producto_id: id,
-            productoId: id,
-            gramos: Number(pDto.gramos),
-            precio: Number(pDto.precio) || 0,
-          } as any);
-          await this.porcionRepository.save(nuevaPorcion);
-        }
-      }
-
-      for (const porcionActual of porcionesActuales) {
-        if (!idsEnDto.includes(porcionActual.id)) {
-          try { await this.porcionRepository.delete(porcionActual.id); } catch {}
-        }
-      }
-    } else if (restoDto.precio !== undefined) {
+    if (arrPorciones !== undefined) {
+      const porcionesValidas = arrPorciones.filter(
+        (p: any) => Number(p?.gramos) > 0,
+      );
+      this.validarExclusividadPorciones(
+        precioNormalizado,
+        porcionesValidas.length > 0,
+      );
+      datosActualizar.precio =
+        porcionesValidas.length > 0 ? null : precioNormalizado;
+    } else if (rawDto.precio !== undefined) {
       const tienePorcionesActuales = (productoActual.porciones?.length || 0) > 0;
-      this.validarExclusividadPorciones(restoDto.precio, tienePorcionesActuales);
+      this.validarExclusividadPorciones(
+        precioNormalizado,
+        tienePorcionesActuales,
+      );
+      datosActualizar.precio = tienePorcionesActuales ? null : precioNormalizado;
     }
 
-    if (arrAdiciones && Array.isArray(arrAdiciones)) {
-      const adicionesActuales = await this.adicionRepository.find({
-        where: { producto: { id } } as any,
-      });
-      const idsAdicionesEnDto = arrAdiciones.filter((a: any) => a.id).map((a: any) => a.id);
+    await this.productoRepository.manager.transaction(async (manager) => {
+      const repoProducto = manager.getRepository(Producto);
+      const repoPorcion = manager.getRepository(ProductoPorcion);
+      const repoAdicion = manager.getRepository(ProductoAdicion);
 
-      for (const aDto of arrAdiciones) {
-        if (!aDto.nombre) continue;
-        if (aDto.id) {
-          await this.adicionRepository.update(aDto.id, {
-            nombre: String(aDto.nombre).trim(),
-            precio: Number(aDto.precio) || 0,
-          });
-        } else {
-          const nuevaAdicion = this.adicionRepository.create({
-            producto: { id },
-            producto_id: id,
-            productoId: id,
-            nombre: String(aDto.nombre).trim(),
-            precio: Number(aDto.precio) || 0,
-          } as any);
-          await this.adicionRepository.save(nuevaAdicion);
+      if (arrPorciones !== undefined) {
+        const porcionesValidas = arrPorciones.filter(
+          (p: any) => Number(p?.gramos) > 0,
+        );
+        const porcionesActuales = await repoPorcion.find({
+          where: { producto_id: id } as any,
+        });
+        const idsEnDto = porcionesValidas
+          .filter((p: any) => p.id)
+          .map((p: any) => p.id);
+
+        for (const pDto of porcionesValidas) {
+          if (pDto.id) {
+            await repoPorcion.update(pDto.id, {
+              gramos: Number(pDto.gramos),
+              precio: Number(pDto.precio) || 0,
+            });
+          } else {
+            const nuevaPorcion = repoPorcion.create({
+              producto: { id },
+              producto_id: id,
+              gramos: Number(pDto.gramos),
+              precio: Number(pDto.precio) || 0,
+            } as any);
+            await repoPorcion.save(nuevaPorcion);
+          }
+        }
+
+        for (const porcionActual of porcionesActuales) {
+          if (!idsEnDto.includes(porcionActual.id)) {
+            await repoPorcion.delete(porcionActual.id);
+          }
         }
       }
 
-      for (const adicionActual of adicionesActuales) {
-        if (!idsAdicionesEnDto.includes(adicionActual.id)) {
-          try { await this.adicionRepository.delete(adicionActual.id); } catch {}
+      if (arrAdiciones !== undefined) {
+        const adicionesActuales = await repoAdicion.find({
+          where: { producto_id: id } as any,
+        });
+        const idsAdicionesEnDto = arrAdiciones
+          .filter((a: any) => a?.id)
+          .map((a: any) => a.id);
+
+        for (const aDto of arrAdiciones) {
+          if (!aDto?.nombre || !String(aDto.nombre).trim()) continue;
+          if (aDto.id) {
+            await repoAdicion.update(aDto.id, {
+              nombre: String(aDto.nombre).trim(),
+              precio: Number(aDto.precio) || 0,
+            });
+          } else {
+            const nuevaAdicion = repoAdicion.create({
+              producto: { id },
+              producto_id: id,
+              nombre: String(aDto.nombre).trim(),
+              precio: Number(aDto.precio) || 0,
+            } as any);
+            await repoAdicion.save(nuevaAdicion);
+          }
+        }
+
+        for (const adicionActual of adicionesActuales) {
+          if (!idsAdicionesEnDto.includes(adicionActual.id)) {
+            await repoAdicion.delete(adicionActual.id);
+          }
         }
       }
-    }
 
-    if (Object.keys(restoDto).length > 0) {
-      await this.productoRepository.update(id, restoDto);
-    }
+      if (Object.keys(datosActualizar).length > 0) {
+        await repoProducto.update(id, datosActualizar);
+      }
+    });
 
     this.productoGateway.notificarCambioMenu();
     return await this.obtenerPorId(id, restaurante_id);
@@ -343,6 +498,10 @@ export class ProductoService {
   }
 
   async verificarDisponibilidad(productIds: string[]): Promise<string[]> {
+    if (!productIds || productIds.length === 0) {
+      return [];
+    }
+
     const productos = await this.productoRepository
       .createQueryBuilder('p')
       .innerJoin('p.categoria', 'categoria')
@@ -356,6 +515,7 @@ export class ProductoService {
       )
       .select(['p.id', 'p.nombre'])
       .getMany();
+
     return productos.map((p) => p.id);
   }
 }
