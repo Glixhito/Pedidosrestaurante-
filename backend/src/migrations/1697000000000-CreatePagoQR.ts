@@ -70,7 +70,6 @@ export class CreatePagoQR1697000000000 implements MigrationInterface {
       }),
     );
 
-    // 3. Llaves Foráneas (Foreign keys)
     await queryRunner.createForeignKey(
       'pago_qr',
       new TableForeignKey({

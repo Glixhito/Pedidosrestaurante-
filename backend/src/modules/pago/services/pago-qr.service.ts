@@ -4,12 +4,14 @@ import {
   NotFoundException,
   InternalServerErrorException,
   ConflictException,
+  HttpException,
 } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, In, EntityManager } from 'typeorm';
 import { PagoQR, TipoPagoQR, EstadoPagoQR } from '../entities/pago-qr.entity';
 import { AuditoriaPago, AccionAuditoria } from '../entities/auditoria-pago.entity';
-import { Pedido } from '../../pedido/entities/pedido.entity';
+import { Pedido, EstadoPedido } from '../../pedido/entities/pedido.entity';
+import { HistorialEstadoPedido } from '../../pedido/entities/historial-estado-pedido.entity';
 import * as crypto from 'crypto';
 
 @Injectable()
@@ -23,27 +25,59 @@ export class PagoQRService {
     private dataSource: DataSource,
   ) {}
 
+  private async validarSinQRActivo(
+    pedido_id: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    const activo = await manager.findOne<PagoQR>(PagoQR, {
+      where: {
+        pedido_id,
+        estado: In([
+          EstadoPagoQR.ESPERANDO_PAGO,
+          EstadoPagoQR.VALIDANDO,
+          EstadoPagoQR.PAGADO,
+        ]),
+      },
+    });
+
+    if (activo) {
+      throw new ConflictException(
+        `El pedido ya tiene un pago QR en estado ${activo.estado}`,
+      );
+    }
+  }
+
   async generarQRBreB(
     restaurante_id: string,
     pedido: Pedido,
     ip_cliente: string,
     user_agent: string,
+    manager?: EntityManager,
   ): Promise<PagoQR> {
+    const em = manager || this.dataSource.manager;
     try {
-      if (!pedido || pedido.total <= 0) {
+      if (!pedido || Number(pedido.total) <= 0) {
         throw new BadRequestException('Pedido inválido');
       }
 
+      await this.validarSinQRActivo(pedido.id, em);
+
       const referencia = this.generarReferencia(pedido.numero_pedido);
-      const existente = await this.pagoQRRepository.findOne({ where: { referencia } });
+      const existente = await em.findOne<PagoQR>(PagoQR, {
+        where: { referencia },
+      });
 
       if (existente) {
         throw new BadRequestException('Referencia duplicada, intenta de nuevo');
       }
 
-      const breB_data = this.construirBreB(restaurante_id, pedido.total, referencia);
+      const breB_data = this.construirBreB(
+        restaurante_id,
+        pedido.total,
+        referencia,
+      );
 
-      const pagoQR = this.pagoQRRepository.create({
+      const pagoQR = em.create(PagoQR, {
         restaurante_id,
         pedido_id: pedido.id,
         tipo_pago: TipoPagoQR.BRE_B,
@@ -57,7 +91,7 @@ export class PagoQRService {
         historico_intentos: ['QR Bre-B generado'],
       });
 
-      const savedPagoQR = await this.pagoQRRepository.save(pagoQR);
+      const savedPagoQR = await em.save(pagoQR);
 
       await this.registrarAuditoria(
         restaurante_id,
@@ -67,11 +101,15 @@ export class PagoQRService {
         ip_cliente,
         user_agent,
         true,
+        em,
       );
 
       return savedPagoQR;
     } catch (error: any) {
-      throw new InternalServerErrorException('Error generando QR Bre-B: ' + error.message);
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException(
+        'Error generando QR Bre-B: ' + error.message,
+      );
     }
   }
 
@@ -80,22 +118,32 @@ export class PagoQRService {
     pedido: Pedido,
     ip_cliente: string,
     user_agent: string,
+    manager?: EntityManager,
   ): Promise<PagoQR> {
+    const em = manager || this.dataSource.manager;
     try {
-      if (!pedido || pedido.total <= 0) {
+      if (!pedido || Number(pedido.total) <= 0) {
         throw new BadRequestException('Pedido inválido');
       }
 
+      await this.validarSinQRActivo(pedido.id, em);
+
       const referencia = this.generarReferencia(pedido.numero_pedido);
-      const existente = await this.pagoQRRepository.findOne({ where: { referencia } });
+      const existente = await em.findOne<PagoQR>(PagoQR, {
+        where: { referencia },
+      });
 
       if (existente) {
         throw new BadRequestException('Referencia duplicada');
       }
 
-      const nequi_response = await this.generarQRNequiAPI(restaurante_id, pedido.total, referencia);
+      const nequi_response = await this.generarQRNequiAPI(
+        restaurante_id,
+        pedido.total,
+        referencia,
+      );
 
-      const pagoQR = this.pagoQRRepository.create({
+      const pagoQR = em.create(PagoQR, {
         restaurante_id,
         pedido_id: pedido.id,
         tipo_pago: TipoPagoQR.NEQUI,
@@ -110,7 +158,7 @@ export class PagoQRService {
         historico_intentos: ['QR Nequi generado'],
       });
 
-      const savedPagoQR = await this.pagoQRRepository.save(pagoQR);
+      const savedPagoQR = await em.save(pagoQR);
 
       await this.registrarAuditoria(
         restaurante_id,
@@ -120,11 +168,47 @@ export class PagoQRService {
         ip_cliente,
         user_agent,
         true,
+        em,
       );
 
       return savedPagoQR;
     } catch (error: any) {
-      throw new InternalServerErrorException('Error generando QR Nequi: ' + error.message);
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException(
+        'Error generando QR Nequi: ' + error.message,
+      );
+    }
+  }
+
+  private async confirmarPedidoPorPagoQR(
+    pedido_id: string,
+    manager: EntityManager,
+    razon: string,
+  ): Promise<void> {
+    const pedido = await manager.findOne<Pedido>(Pedido, {
+      where: { id: pedido_id },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    if (!pedido) return;
+
+    const estadoAnterior = pedido.estado;
+    pedido.pago_verificado = true;
+
+    if (pedido.estado === EstadoPedido.PENDIENTE) {
+      pedido.estado = EstadoPedido.CONFIRMADO;
+      await manager.save(pedido);
+
+      const historial = manager.create(HistorialEstadoPedido, {
+        pedido_id: pedido.id,
+        estado_anterior: estadoAnterior,
+        estado_nuevo: EstadoPedido.CONFIRMADO,
+        razon_cambio: razon,
+        admin_id: null as any,
+      });
+      await manager.save(historial);
+    } else {
+      await manager.save(pedido);
     }
   }
 
@@ -136,27 +220,31 @@ export class PagoQRService {
     try {
       const { referencia, monto, timestamp } = webhook_data;
 
-      const pagoQR = (await queryRunner.manager.findOne(PagoQR, {
+      const pagoQR = await queryRunner.manager.findOne<PagoQR>(PagoQR, {
         where: { referencia },
         lock: { mode: 'pessimistic_write' },
-      })) as PagoQR;
+      });
 
       if (!pagoQR) {
         throw new NotFoundException('Pago no encontrado');
       }
 
       if (pagoQR.estado !== EstadoPagoQR.ESPERANDO_PAGO) {
-        throw new ConflictException(`Pago ya fue procesado. Estado: ${pagoQR.estado}`);
+        throw new ConflictException(
+          `Pago ya fue procesado. Estado: ${pagoQR.estado}`,
+        );
       }
 
       pagoQR.estado = EstadoPagoQR.VALIDANDO;
       pagoQR.id_transaccion_nequi = webhook_data.id_transaccion || null;
-      pagoQR.timestamp_pago = new Date(timestamp);
+      pagoQR.timestamp_pago = timestamp ? new Date(timestamp) : new Date();
 
       const auditoria1 = queryRunner.manager.create(AuditoriaPago, {
         restaurante_id: pagoQR.restaurante_id,
         pago_qr_id: pagoQR.id,
         accion: AccionAuditoria.WEBHOOK_RECIBIDO,
+        monto: pagoQR.monto,
+        referencia: pagoQR.referencia,
         detalles: JSON.stringify({ monto, referencia, timestamp }),
         exitoso: true,
       });
@@ -166,18 +254,21 @@ export class PagoQRService {
 
       if (!validaciones.exitoso) {
         pagoQR.estado = EstadoPagoQR.ERROR_PAGO;
-        pagoQR.error_message = validaciones.error || 'Error de validación desconocido';
+        pagoQR.error_message =
+          validaciones.error || 'Error de validación desconocido';
 
         const auditoria2 = queryRunner.manager.create(AuditoriaPago, {
           restaurante_id: pagoQR.restaurante_id,
           pago_qr_id: pagoQR.id,
           accion: AccionAuditoria.VALIDACION_FALLIDA,
+          monto: pagoQR.monto,
+          referencia: pagoQR.referencia,
           detalles: JSON.stringify({ error: validaciones.error }),
           exitoso: false,
         });
         await queryRunner.manager.save(auditoria2);
         await queryRunner.manager.save(pagoQR);
-        
+
         await queryRunner.commitTransaction();
         throw new BadRequestException(validaciones.error);
       }
@@ -198,15 +289,11 @@ export class PagoQRService {
       await queryRunner.manager.save(auditoria3);
       await queryRunner.manager.save(pagoQR);
 
-      const pedido = await queryRunner.manager.findOne(Pedido, {
-        where: { id: pagoQR.pedido_id },
-      });
-
-      if (pedido) {
-        (pedido as any).pago_verificado = true;
-        (pedido as any).estado = 'CONFIRMADO';
-        await queryRunner.manager.save(pedido);
-      }
+      await this.confirmarPedidoPorPagoQR(
+        pagoQR.pedido_id,
+        queryRunner.manager,
+        `Pago QR verificado vía webhook (${pagoQR.referencia})`,
+      );
 
       await queryRunner.commitTransaction();
     } catch (error) {
@@ -225,10 +312,10 @@ export class PagoQRService {
     await queryRunner.startTransaction('SERIALIZABLE');
 
     try {
-      const pagoQR = (await queryRunner.manager.findOne(PagoQR, {
+      const pagoQR = await queryRunner.manager.findOne<PagoQR>(PagoQR, {
         where: { id: pago_qr_id },
         lock: { mode: 'pessimistic_write' },
-      })) as PagoQR;
+      });
 
       if (!pagoQR) {
         throw new NotFoundException('Pago no encontrado');
@@ -240,7 +327,8 @@ export class PagoQRService {
       }
 
       const ahora = new Date();
-      const tiempoTranscurrido = (ahora.getTime() - new Date(pagoQR.timestamp_creacion).getTime()) / 1000;
+      const tiempoTranscurrido =
+        (ahora.getTime() - new Date(pagoQR.timestamp_creacion).getTime()) / 1000;
       const TIMEOUT = 300;
 
       if (tiempoTranscurrido > TIMEOUT) {
@@ -251,6 +339,8 @@ export class PagoQRService {
           restaurante_id: pagoQR.restaurante_id,
           pago_qr_id: pagoQR.id,
           accion: AccionAuditoria.ERROR_SISTEMA,
+          monto: pagoQR.monto,
+          referencia: pagoQR.referencia,
           detalles: JSON.stringify({ error: 'Timeout' }),
           exitoso: false,
         });
@@ -261,7 +351,10 @@ export class PagoQRService {
         return false;
       }
 
-      const pago_confirmado = await this.verificarEnBanco(pagoQR.referencia, pagoQR.monto);
+      const pago_confirmado = await this.verificarEnBanco(
+        pagoQR.referencia,
+        pagoQR.monto,
+      );
 
       if (pago_confirmado) {
         pagoQR.estado = EstadoPagoQR.PAGADO;
@@ -271,24 +364,37 @@ export class PagoQRService {
           restaurante_id: pagoQR.restaurante_id,
           pago_qr_id: pagoQR.id,
           accion: AccionAuditoria.POLLING_EJECUTADO,
+          monto: pagoQR.monto,
+          referencia: pagoQR.referencia,
           detalles: JSON.stringify({ resultado: 'Pago encontrado' }),
           exitoso: true,
         });
 
         await queryRunner.manager.save(auditoria);
         await queryRunner.manager.save(pagoQR);
+
+        await this.confirmarPedidoPorPagoQR(
+          pagoQR.pedido_id,
+          queryRunner.manager,
+          `Pago QR verificado vía polling (${pagoQR.referencia})`,
+        );
+
         await queryRunner.commitTransaction();
         return true;
       }
 
       pagoQR.intentos++;
       if (!pagoQR.historico_intentos) pagoQR.historico_intentos = [];
-      pagoQR.historico_intentos.push(`Polling ${pagoQR.intentos} - ${new Date().toISOString()}`);
+      pagoQR.historico_intentos.push(
+        `Polling ${pagoQR.intentos} - ${new Date().toISOString()}`,
+      );
 
       const auditoria = queryRunner.manager.create(AuditoriaPago, {
         restaurante_id: pagoQR.restaurante_id,
         pago_qr_id: pagoQR.id,
         accion: AccionAuditoria.POLLING_EJECUTADO,
+        monto: pagoQR.monto,
+        referencia: pagoQR.referencia,
         detalles: JSON.stringify({ intento: pagoQR.intentos }),
         exitoso: false,
       });
@@ -321,13 +427,30 @@ export class PagoQRService {
       throw new NotFoundException('Pago anterior no encontrado');
     }
 
-    if (pagoAnterior.intentos >= 3) {
-      throw new BadRequestException('Máximo de reintentos alcanzado. Contacta soporte.');
+    if (
+      pagoAnterior.estado === EstadoPagoQR.PAGADO ||
+      pagoAnterior.estado === EstadoPagoQR.VALIDANDO
+    ) {
+      throw new ConflictException(
+        `No se puede reintentar un pago en estado ${pagoAnterior.estado}`,
+      );
     }
 
-    pagoAnterior.estado = EstadoPagoQR.CANCELADO;
-    pagoAnterior.error_message = 'Usuario reintentó con nuevo QR';
-    await this.pagoQRRepository.save(pagoAnterior);
+    const totalQRsPedido = await this.pagoQRRepository.count({
+      where: { pedido_id: pagoAnterior.pedido_id },
+    });
+
+    if (totalQRsPedido >= 3 || pagoAnterior.intentos >= 3) {
+      throw new BadRequestException(
+        'Máximo de reintentos alcanzado. Contacta soporte.',
+      );
+    }
+
+    if (pagoAnterior.estado === EstadoPagoQR.ESPERANDO_PAGO) {
+      pagoAnterior.estado = EstadoPagoQR.CANCELADO;
+      pagoAnterior.error_message = 'Usuario reintentó con nuevo QR';
+      await this.pagoQRRepository.save(pagoAnterior);
+    }
 
     const pedido = await this.dataSource.getRepository(Pedido).findOne({
       where: { id: pagoAnterior.pedido_id },
@@ -338,14 +461,26 @@ export class PagoQRService {
     }
 
     if (pagoAnterior.tipo_pago === TipoPagoQR.BRE_B) {
-      return await this.generarQRBreB(pagoAnterior.restaurante_id, pedido, ip_cliente, user_agent);
+      return await this.generarQRBreB(
+        pagoAnterior.restaurante_id,
+        pedido,
+        ip_cliente,
+        user_agent,
+      );
     } else {
-      return await this.generarQRNequi(pagoAnterior.restaurante_id, pedido, ip_cliente, user_agent);
+      return await this.generarQRNequi(
+        pagoAnterior.restaurante_id,
+        pedido,
+        ip_cliente,
+        user_agent,
+      );
     }
   }
 
   async obtenerEstadoPago(pago_qr_id: string): Promise<PagoQR> {
-    const pagoQR = await this.pagoQRRepository.findOne({ where: { id: pago_qr_id } });
+    const pagoQR = await this.pagoQRRepository.findOne({
+      where: { id: pago_qr_id },
+    });
     if (!pagoQR) throw new NotFoundException('Pago no encontrado');
     return pagoQR;
   }
@@ -357,7 +492,11 @@ export class PagoQRService {
     return `PED-${fecha_str}-${numero_pedido}-${unico}`;
   }
 
-  private construirBreB(restaurante_id: string, monto: number, referencia: string): string {
+  private construirBreB(
+    restaurante_id: string,
+    monto: number,
+    referencia: string,
+  ): string {
     const version = '00020126';
     const funcion = '360014';
     const nombreComercio = 'RESTAURANTE-' + restaurante_id.substring(0, 8);
@@ -385,18 +524,22 @@ export class PagoQRService {
     ip: string,
     user_agent: string,
     exitoso: boolean,
+    manager?: EntityManager,
   ): Promise<void> {
+    const em = manager || this.dataSource.manager;
     try {
-      const auditoria = this.auditoriaRepository.create({
+      const auditoria = em.create(AuditoriaPago, {
         restaurante_id,
         pago_qr_id,
         accion,
+        monto: detalles?.monto,
+        referencia: detalles?.referencia,
         detalles: JSON.stringify(detalles),
         ip,
         user_agent,
         exitoso,
       });
-      await this.auditoriaRepository.save(auditoria);
+      await em.save(auditoria);
     } catch (error) {
       console.error('Error registrando auditoría:', error);
     }
@@ -406,7 +549,7 @@ export class PagoQRService {
     pagoQR: PagoQR,
     monto_transferencia: number,
   ): Promise<{ exitoso: boolean; error?: string }> {
-    if (monto_transferencia !== pagoQR.monto) {
+    if (Number(monto_transferencia) !== Number(pagoQR.monto)) {
       return {
         exitoso: false,
         error: `Monto incorrecto. Esperado: ${pagoQR.monto}, Recibido: ${monto_transferencia}`,
@@ -418,7 +561,10 @@ export class PagoQRService {
     return { exitoso: true };
   }
 
-  private async verificarEnBanco(referencia: string, monto: number): Promise<boolean> {
+  private async verificarEnBanco(
+    referencia: string,
+    monto: number,
+  ): Promise<boolean> {
     return false;
   }
 }

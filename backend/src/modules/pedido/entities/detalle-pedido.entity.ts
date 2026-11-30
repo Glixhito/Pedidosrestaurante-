@@ -63,15 +63,7 @@ export class DetallePedido {
   productoPorcion: ProductoPorcion;
 
   get subtotal(): number {
-    const precioBase = Number(this.precio_unitario_en_momento) || 0;
-
-    const totalAdiciones = Array.isArray(this.adiciones_seleccionadas)
-      ? this.adiciones_seleccionadas.reduce(
-          (sum, ad) => sum + (Number(ad.precio) || 0),
-          0,
-        )
-      : 0;
-
-    return (precioBase + totalAdiciones) * this.cantidad;
+    const precioUnitario = Number(this.precio_unitario_en_momento) || 0;
+    return precioUnitario * this.cantidad;
   }
 }

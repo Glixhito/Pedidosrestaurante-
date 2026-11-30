@@ -14,7 +14,7 @@ async function seed() {
 
   console.log('Iniciando seed de datos...');
 
-  // 💡 ID Fijo que coincide exactamente con el que tienes en Docker
+  // ID Fijo que coincide exactamente con el que tienes en Docker
   const RESTAURANTE_FIXED_ID = '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
 
   let savedRestaurante = await AppDataSource.manager.findOne(Restaurante, {
@@ -93,7 +93,7 @@ async function seed() {
   }
   console.log('Zonas creadas:', zonas.length);
 
-  // 💡 GESTIÓN ROBUSTA DEL ADMIN MEDIANTE UPSERT (Evita duplicados por email)
+  //  GESTIÓN ROBUSTA DEL ADMIN MEDIANTE UPSERT (Evita duplicados por email)
   const passwordHash = await bcrypt.hash('admin123', 10);
   await AppDataSource.manager.upsert(
     Administrador,
@@ -110,7 +110,7 @@ async function seed() {
   );
   console.log('Administrador sincronizado: admin@restaurante.com');
 
-  // 💡 CLIENTE GENERAL POR DEFECTO PARA EL CHECKOUT MEDIANTE UPSERT
+  //  CLIENTE GENERAL POR DEFECTO PARA EL CHECKOUT MEDIANTE UPSERT
   const CLIENTE_FIXED_ID = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
   await AppDataSource.manager.upsert(
     Cliente,

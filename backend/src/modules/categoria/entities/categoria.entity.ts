@@ -41,9 +41,6 @@ export class Categoria {
   })
   estado: EstadoCategoria;
 
-  @Column({ type: 'timestamptz', nullable: true })
-  deleted_at: Date;
-
   @CreateDateColumn({ type: 'timestamptz' })
   created_at: Date;
 
@@ -51,7 +48,7 @@ export class Categoria {
   updated_at: Date;
 
   @ManyToOne(() => Restaurante, (rest) => rest.categorias, {
-    onDelete: 'CASCADE',
+    onDelete: 'RESTRICT',
   })
   @JoinColumn({ name: 'restaurante_id' })
   restaurante: Restaurante;

@@ -6,27 +6,23 @@ import {
   UpdateDateColumn,
   ManyToOne,
   OneToMany,
-  OneToOne,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Restaurante } from '../../restaurante/entities/restaurante.entity';
 import { Cliente } from '../../cliente/entities/cliente.entity';
 import { ZonaDomicilio } from '../../zona-domicilio/entities/zona-domicilio.entity';
-import { PagoQR, TipoPagoQR } from '../../pago/entities/pago-qr.entity';
+import { PagoQR, TipoPagoQR, EstadoPagoQR } from '../../pago/entities/pago-qr.entity';
 import { DetallePedido } from './detalle-pedido.entity';
 import { HistorialEstadoPedido } from './historial-estado-pedido.entity';
+import { EstadoPedido } from './pedido.enums';
 
-export enum EstadoPedido {
-  PENDIENTE = 'PENDIENTE',
-  CONFIRMADO = 'CONFIRMADO',
-  PREPARANDO = 'PREPARANDO',
-  LISTO = 'LISTO',
-  ENTREGADO = 'ENTREGADO',
-  EN_CAMINO = 'EN_CAMINO',
-  RECHAZADO = 'RECHAZADO',
-}
+export { EstadoPedido };
 
 @Entity('pedido')
+@Index('uq_pedido_restaurante_numero', ['restaurante_id', 'numero_pedido'], {
+  unique: true,
+})
 export class Pedido {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -37,7 +33,7 @@ export class Pedido {
   @Column({ type: 'uuid' })
   cliente_id: string;
 
-  @Column({ type: 'bigint', unique: true })
+  @Column({ type: 'bigint' })
   numero_pedido: number;
 
   @Column({ type: 'enum', enum: EstadoPedido, default: EstadoPedido.PENDIENTE })
@@ -83,7 +79,7 @@ export class Pedido {
   updated_at: Date;
 
   @ManyToOne(() => Restaurante, (rest) => rest.pedidos, {
-    onDelete: 'CASCADE',
+    onDelete: 'RESTRICT',
   })
   @JoinColumn({ name: 'restaurante_id' })
   restaurante: Restaurante;
@@ -94,12 +90,15 @@ export class Pedido {
   @JoinColumn({ name: 'cliente_id' })
   cliente: Cliente;
 
-  @ManyToOne(() => ZonaDomicilio, (zona) => zona.pedidos, { nullable: true })
+  @ManyToOne(() => ZonaDomicilio, (zona) => zona.pedidos, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
   @JoinColumn({ name: 'zona_domicilio_id' })
   zona: ZonaDomicilio;
 
-  @OneToOne(() => PagoQR, (pagoQR) => pagoQR.pedido, { nullable: true })
-  pago_qr: PagoQR;
+  @OneToMany(() => PagoQR, (pagoQR) => pagoQR.pedido)
+  pagos_qr: PagoQR[];
 
   @OneToMany(() => DetallePedido, (detalle) => detalle.pedido, {
     cascade: true,
@@ -110,4 +109,18 @@ export class Pedido {
     cascade: true,
   })
   historial: HistorialEstadoPedido[];
+
+  get pago_qr(): PagoQR | null {
+    if (!Array.isArray(this.pagos_qr) || this.pagos_qr.length === 0) {
+      return null;
+    }
+    const pagado = this.pagos_qr.find((p) => p.estado === EstadoPagoQR.PAGADO);
+    if (pagado) return pagado;
+    const activo = this.pagos_qr.find(
+      (p) =>
+        p.estado === EstadoPagoQR.ESPERANDO_PAGO ||
+        p.estado === EstadoPagoQR.VALIDANDO,
+    );
+    return activo || this.pagos_qr[this.pagos_qr.length - 1];
+  }
 }

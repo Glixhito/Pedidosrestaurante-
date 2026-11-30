@@ -4,7 +4,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull } from 'typeorm';
+import { Repository, Not } from 'typeorm';
 import { Categoria, EstadoCategoria } from './entities/categoria.entity';
 import { CreateCategoriaDto } from './dto/create-categoria.dto';
 import { UpdateCategoriaDto } from './dto/update-categoria.dto';
@@ -24,7 +24,7 @@ export class CategoriaService {
       where: {
         restaurante_id,
         nombre: dto.nombre,
-        deleted_at: IsNull(),
+        estado: Not(EstadoCategoria.RETIRADA),
       },
     });
 
@@ -47,7 +47,6 @@ export class CategoriaService {
       where: {
         restaurante_id,
         estado: EstadoCategoria.ACTIVA,
-        deleted_at: IsNull(),
       },
       order: { orden: 'ASC' },
     });
@@ -57,7 +56,7 @@ export class CategoriaService {
     return await this.categoriaRepository.find({
       where: {
         restaurante_id,
-        deleted_at: IsNull(),
+        estado: Not(EstadoCategoria.RETIRADA),
       },
       order: { orden: 'ASC' },
     });
@@ -68,7 +67,11 @@ export class CategoriaService {
     restaurante_id: string,
   ): Promise<Categoria> {
     const categoria = await this.categoriaRepository.findOne({
-      where: { id, restaurante_id, deleted_at: IsNull() },
+      where: {
+        id,
+        restaurante_id,
+        estado: Not(EstadoCategoria.RETIRADA),
+      },
     });
 
     if (!categoria) {
@@ -97,7 +100,6 @@ export class CategoriaService {
   async retirar(id: string, restaurante_id: string): Promise<Categoria> {
     const categoria = await this.obtenerPorId(id, restaurante_id);
     categoria.estado = EstadoCategoria.RETIRADA;
-    categoria.deleted_at = new Date();
     return await this.categoriaRepository.save(categoria);
   }
 }

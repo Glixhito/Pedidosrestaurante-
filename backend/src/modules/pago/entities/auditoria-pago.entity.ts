@@ -56,11 +56,11 @@ export class AuditoriaPago {
   @CreateDateColumn({ type: 'timestamptz' })
   timestamp: Date;
 
-  @ManyToOne(() => Restaurante, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Restaurante, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'restaurante_id' })
   restaurante: Restaurante;
 
-  @ManyToOne(() => PagoQR, { onDelete: 'CASCADE' })
+  @ManyToOne(() => PagoQR, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'pago_qr_id' })
   pago_qr: PagoQR;
 }

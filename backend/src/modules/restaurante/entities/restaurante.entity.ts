@@ -38,6 +38,12 @@ export class Restaurante {
   @Column({ type: 'boolean', default: true })
   aceptando_pedidos: boolean;
 
+  @Column({ type: 'boolean', default: true })
+  activo: boolean;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  deleted_at: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   created_at: Date;
 

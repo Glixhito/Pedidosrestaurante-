@@ -41,7 +41,7 @@ export class Producto {
   imagen_url: string;
 
   @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
-  precio: number;
+  precio: number | null;
 
   @Column({ type: 'boolean', default: true })
   disponible: boolean;
@@ -53,9 +53,6 @@ export class Producto {
   })
   estado: EstadoProducto;
 
-  @Column({ type: 'timestamptz', nullable: true })
-  deleted_at: Date;
-
   @CreateDateColumn({ type: 'timestamptz' })
   created_at: Date;
 
@@ -63,7 +60,7 @@ export class Producto {
   updated_at: Date;
 
   @ManyToOne(() => Restaurante, (rest) => rest.productos, {
-    onDelete: 'CASCADE',
+    onDelete: 'RESTRICT',
   })
   @JoinColumn({ name: 'restaurante_id' })
   restaurante: Restaurante;

@@ -7,16 +7,8 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { Pedido } from './pedido.entity';
+import { EstadoPedido } from './pedido.enums';
 import { Administrador } from '../../auth/entities/administrador.entity';
-
-export enum EstadoPedidoEnum {
-  PENDIENTE = 'PENDIENTE',
-  CONFIRMADO = 'CONFIRMADO',
-  PREPARANDO = 'PREPARANDO',
-  LISTO = 'LISTO',
-  EN_CAMINO = 'EN_CAMINO',
-  RECHAZADO = 'RECHAZADO',
-}
 
 @Entity('historial_estado_pedido')
 export class HistorialEstadoPedido {
@@ -26,11 +18,11 @@ export class HistorialEstadoPedido {
   @Column({ type: 'uuid' })
   pedido_id: string;
 
-  @Column({ type: 'varchar', nullable: true })
-  estado_anterior: string;
+  @Column({ type: 'enum', enum: EstadoPedido, nullable: true })
+  estado_anterior: EstadoPedido | null;
 
-  @Column({ type: 'varchar' })
-  estado_nuevo: string;
+  @Column({ type: 'enum', enum: EstadoPedido })
+  estado_nuevo: EstadoPedido;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   razon_cambio: string;
@@ -42,7 +34,7 @@ export class HistorialEstadoPedido {
   created_at: Date;
 
   @ManyToOne(() => Pedido, (pedido) => pedido.historial, {
-    onDelete: 'CASCADE',
+    onDelete: 'RESTRICT',
   })
   @JoinColumn({ name: 'pedido_id' })
   pedido: Pedido;

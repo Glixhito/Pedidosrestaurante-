@@ -5,7 +5,6 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
-  OneToOne,
   JoinColumn,
 } from 'typeorm';
 import { Pedido } from '../../pedido/entities/pedido.entity';
@@ -94,11 +93,13 @@ export class PagoQR {
   @UpdateDateColumn({ type: 'timestamptz' })
   updated_at: Date;
 
-  @ManyToOne(() => Restaurante, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Restaurante, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'restaurante_id' })
   restaurante: Restaurante;
 
-  @OneToOne(() => Pedido, (pedido) => pedido.pago_qr, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Pedido, (pedido) => pedido.pagos_qr, {
+    onDelete: 'RESTRICT',
+  })
   @JoinColumn({ name: 'pedido_id' })
   pedido: Pedido;
 }
