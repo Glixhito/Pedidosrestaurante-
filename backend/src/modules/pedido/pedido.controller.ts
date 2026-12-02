@@ -60,11 +60,12 @@ export class PedidoController {
   @HttpCode(HttpStatus.OK)
   async cambiarEstado(
     @Param('id') id: string,
-    @Body() body: { estado: string },
+    @Body() body: { estado: string; razon?: string },
     @CurrentUser('restaurante_id') restaurante_id: string,
+    @CurrentUser('id') admin_id: string,
   ) {
     const idRestaurante = restaurante_id || process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
-    return await this.pedidoService.cambiarEstado(id, idRestaurante, body.estado);
+    return await this.pedidoService.cambiarEstado(id, idRestaurante, body.estado, body.razon, admin_id);
   }
 
   /**
