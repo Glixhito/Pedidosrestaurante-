@@ -193,7 +193,6 @@ export class ProductoService {
           for (const pDto of porcionesValidas) {
             const nuevaPorcion = repoPorcion.create({
               producto: { id: nuevoId },
-              producto_id: nuevoId,
               gramos: Number(pDto.gramos),
               precio: Number(pDto.precio) || 0,
             } as any);
@@ -206,7 +205,6 @@ export class ProductoService {
             if (!aDto?.nombre || !String(aDto.nombre).trim()) continue;
             const nuevaAdicion = repoAdicion.create({
               producto: { id: nuevoId },
-              producto_id: nuevoId,
               nombre: String(aDto.nombre).trim(),
               precio: Number(aDto.precio) || 0,
             } as any);
@@ -397,7 +395,7 @@ export class ProductoService {
           (p: any) => Number(p?.gramos) > 0,
         );
         const porcionesActuales = await repoPorcion.find({
-          where: { producto_id: id } as any,
+          where: { producto: { id } } as any,
         });
         const idsEnDto = porcionesValidas
           .filter((p: any) => p.id)
@@ -412,7 +410,6 @@ export class ProductoService {
           } else {
             const nuevaPorcion = repoPorcion.create({
               producto: { id },
-              producto_id: id,
               gramos: Number(pDto.gramos),
               precio: Number(pDto.precio) || 0,
             } as any);
@@ -429,7 +426,7 @@ export class ProductoService {
 
       if (arrAdiciones !== undefined) {
         const adicionesActuales = await repoAdicion.find({
-          where: { producto_id: id } as any,
+          where: { producto: { id } } as any,
         });
         const idsAdicionesEnDto = arrAdiciones
           .filter((a: any) => a?.id)
@@ -445,7 +442,6 @@ export class ProductoService {
           } else {
             const nuevaAdicion = repoAdicion.create({
               producto: { id },
-              producto_id: id,
               nombre: String(aDto.nombre).trim(),
               precio: Number(aDto.precio) || 0,
             } as any);
