@@ -56,7 +56,11 @@ export class PedidoService {
     if (esUuid) {
       whereCondition.id = idOFigura;
     } else {
-      whereCondition.numero_pedido = Number(idOFigura);
+      const numeroPedido = Number(idOFigura);
+      if (Number.isNaN(numeroPedido)) {
+        throw new NotFoundException('Pedido no encontrado');
+      }
+      whereCondition.numero_pedido = numeroPedido;
     }
 
     const pedido = await this.pedidoRepository.findOne({
@@ -109,6 +113,30 @@ export class PedidoService {
       ],
       order: { created_at: 'DESC' },
     });
+  }
+
+  async obtenerColaCocinaFifo(restaurante_id: string) {
+    const filas = await this.pedidoRepository.query(
+      `SELECT
+        pedido_id,
+        restaurante_id,
+        numero_pedido,
+        estado,
+        cliente,
+        telefono,
+        instrucciones,
+        hora_ingreso,
+        minutos_espera
+      FROM public.vw_cola_cocina_fifo
+      WHERE restaurante_id = $1`,
+      [restaurante_id],
+    );
+
+    return filas.map((fila: any) => ({
+      ...fila,
+      numero_pedido: Number(fila.numero_pedido),
+      minutos_espera: Number(Number(fila.minutos_espera || 0).toFixed(1)),
+    }));
   }
 
   async cambiarEstado(
@@ -270,7 +298,7 @@ export class PedidoService {
 
       // 3. Validar ítems del carrito (porciones excluyentes y adiciones verificadas)
       let subtotal = 0;
-      const itemsCalculados = [];
+      const itemsCalculados: any[] = [];
       const itemsCarrito = dto.carrito || [];
 
       if (itemsCarrito.length === 0) {
@@ -283,7 +311,7 @@ export class PedidoService {
           throw new BadRequestException('La cantidad del producto debe ser mayor a 0');
         }
 
-        const producto = await this.productoRepository.findOne({
+        const producto = await queryRunner.manager.findOne(Producto, {
           where: { id: item.producto_id, restaurante_id },
           relations: ['categoria', 'porciones', 'adiciones'],
         });
@@ -334,7 +362,7 @@ export class PedidoService {
 
         // Adiciones verificadas contra la BD del producto
         let precioAdicionesUnitario = 0;
-        const adicionesSnapshot = [];
+        const adicionesSnapshot: any[] = [];
 
         if (
           item.adiciones_seleccionadas &&

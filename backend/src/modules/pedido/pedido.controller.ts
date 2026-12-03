@@ -20,14 +20,13 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 export class PedidoController {
   constructor(private readonly pedidoService: PedidoService) {}
 
-  /**
-   * CREAR PEDIDO (Soporta QR Nequi, Bre-B o Efectivo)
-   */
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async crearPedido(@Body() dto: any, @Req() req: Request) {
-    const restaurante_id = process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
-    const cliente_id = dto.cliente_id || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+    const restaurante_id =
+      process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    const cliente_id =
+      dto.cliente_id || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
 
     return await this.pedidoService.crearPedido(
       restaurante_id,
@@ -38,9 +37,6 @@ export class PedidoController {
     );
   }
 
-  /**
-   * OBTENER LISTA DE PEDIDOS (Panel Administrativo)
-   */
   @Get('admin/lista')
   @UseGuards(JwtGuard)
   @HttpCode(HttpStatus.OK)
@@ -48,8 +44,27 @@ export class PedidoController {
     @CurrentUser('restaurante_id') restaurante_id: string,
     @Query('estado') estado?: string,
   ) {
-    const idRestaurante = restaurante_id || process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    const idRestaurante =
+      restaurante_id ||
+      process.env.RESTAURANTE_ID ||
+      '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
     return await this.pedidoService.obtenerPorRestaurante(idRestaurante, estado);
+  }
+
+  /**
+   * COLA DE COCINA EN ORDEN FIFO (Vista public.vw_cola_cocina_fifo)
+   */
+  @Get('admin/cola-cocina')
+  @UseGuards(JwtGuard)
+  @HttpCode(HttpStatus.OK)
+  async obtenerColaCocina(
+    @CurrentUser('restaurante_id') restaurante_id: string,
+  ) {
+    const idRestaurante =
+      restaurante_id ||
+      process.env.RESTAURANTE_ID ||
+      '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    return await this.pedidoService.obtenerColaCocinaFifo(idRestaurante);
   }
 
   /**
@@ -64,8 +79,17 @@ export class PedidoController {
     @CurrentUser('restaurante_id') restaurante_id: string,
     @CurrentUser('id') admin_id: string,
   ) {
-    const idRestaurante = restaurante_id || process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
-    return await this.pedidoService.cambiarEstado(id, idRestaurante, body.estado, body.razon, admin_id);
+    const idRestaurante =
+      restaurante_id ||
+      process.env.RESTAURANTE_ID ||
+      '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    return await this.pedidoService.cambiarEstado(
+      id,
+      idRestaurante,
+      body.estado,
+      body.razon,
+      admin_id,
+    );
   }
 
   /**
@@ -78,8 +102,15 @@ export class PedidoController {
     @Param('id') id: string,
     @CurrentUser('restaurante_id') restaurante_id: string,
   ) {
-    const idRestaurante = restaurante_id || process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
-    return await this.pedidoService.cambiarEstado(id, idRestaurante, 'RECHAZADO');
+    const idRestaurante =
+      restaurante_id ||
+      process.env.RESTAURANTE_ID ||
+      '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    return await this.pedidoService.cambiarEstado(
+      id,
+      idRestaurante,
+      'RECHAZADO',
+    );
   }
 
   /**
@@ -92,7 +123,10 @@ export class PedidoController {
     @Param('id') id: string,
     @CurrentUser('restaurante_id') restaurante_id: string,
   ) {
-    const idRestaurante = restaurante_id || process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    const idRestaurante =
+      restaurante_id ||
+      process.env.RESTAURANTE_ID ||
+      '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
     return await this.pedidoService.confirmarPagoEfectivo(id, idRestaurante);
   }
 
@@ -102,7 +136,8 @@ export class PedidoController {
   @Get(':id')
   @HttpCode(HttpStatus.OK)
   async obtenerPorId(@Param('id') id: string) {
-    const restaurante_id = process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
+    const restaurante_id =
+      process.env.RESTAURANTE_ID || '9c9a269e-b09a-4c34-ad76-af2fe86ca62c';
     return await this.pedidoService.obtenerPorId(id, restaurante_id);
   }
 }
